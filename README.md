@@ -3,7 +3,7 @@
 ## About this fork
 
 This is a fork of the [Disney BRDF Explorer](https://github.com/wdas/brdf).
-What change in this fork was the switch from Qt4 to Qt6 and switching the build system to [Bazel](https://bazel.build/).
+This fork upgrades Qt4 to Qt6 and switches the build system to [Bazel](https://bazel.build/).
 
 ## About
 
