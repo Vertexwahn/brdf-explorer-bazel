@@ -3,7 +3,10 @@
 #   SPDX-License-Identifier: Apache-2.0
 #
 
-# BRDF Explorer (vfx/brdf_explorer) portable Windows release
+# BRDF Explorer portable Windows release
+# Exported via Copybara (vfx/brdf_explorer/copy.bara.sky) to the root of
+# https://github.com/Vertexwahn/brdf-explorer-bazel and runs there on
+# GitHub-hosted runners (free for public repositories).
 # Builds //:brdf_windows_portable (release build) from a clean checkout, adds the
 # Visual C++ runtime, verifies the package and uploads
 # brdf-explorer-<version>-windows.zip (+ .sha256) as workflow artifacts.
@@ -20,11 +23,11 @@ on:
         description: "Publish the portable ZIP and checksum as a GitHub Release"
         type: boolean
         default: true
-  # Validate changes to BRDF Explorer and to the release pipeline.
+  # Validate Copybara exports and pull requests.
+  push:
+    branches:
+      - bazel
   pull_request:
-    paths:
-      - .github/workflows/brdf-explorer-windows-release.yaml
-      - vfx/brdf_explorer/**
 
 permissions:
   contents: read
@@ -35,22 +38,30 @@ concurrency:
 
 jobs:
   portable:
-    name: "BRDF Explorer Windows portable release (self-hosted)"
-    runs-on: devertexwahn-windows-11
+    name: "BRDF Explorer Windows portable release"
+    runs-on: windows-2025
     timeout-minutes: 240
     outputs:
       version: ${{ steps.version.outputs.version }}
     defaults:
       run:
-        working-directory: vfx/brdf_explorer
+        shell: pwsh
     env:
-      # vfx/brdf_explorer is a Bazel workspace of its own and must not share
-      # C:\bazel_output_base with devertexwahn. Kept across runs (incremental builds).
-      BAZEL_OUTPUT_BASE: C:/bazel_output_base_brdf_explorer
       BAZEL_FLAGS: --compilation_mode=opt
     steps:
       - name: "Checkout"
         uses: actions/checkout@v7
+
+      # Bazelisk (version from .bazelversion) with a short output base on D:
+      # (Windows path length limit) and caches restored across runs; pull
+      # requests only restore them.
+      - name: "Set up Bazel"
+        uses: bazel-contrib/setup-bazel@0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}
+          repository-cache: true
+          cache-save: ${{ github.event_name != 'pull_request' }}
 
       # The build and the Visual C++ runtime in the ZIP must come from the same Visual Studio.
       - name: "Select Visual Studio"
@@ -65,7 +76,7 @@ jobs:
 
       - name: "Show Bazel version"
         run: |
-          bazel --output_base=$env:BAZEL_OUTPUT_BASE version
+          bazel version
 
       # BRDF Explorer version: BRDF_VERSION of src/brdf/main.cpp and the short commit hash.
       - name: "Determine version"
@@ -96,7 +107,7 @@ jobs:
       - name: "Bazel build //:brdf_windows_portable"
         run: |
           $flags = $env:BAZEL_FLAGS -split ' '
-          bazel --output_base=$env:BAZEL_OUTPUT_BASE build @flags -- //:brdf_windows_portable
+          bazel build @flags -- //:brdf_windows_portable
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
@@ -105,7 +116,7 @@ jobs:
         id: package
         run: |
           $flags = $env:BAZEL_FLAGS -split ' '
-          $bazelBin = bazel --output_base=$env:BAZEL_OUTPUT_BASE info @flags bazel-bin
+          $bazelBin = bazel info @flags bazel-bin
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
@@ -134,11 +145,9 @@ jobs:
   release:
     name: "Publish GitHub Release"
     needs: portable
-    # PR runs only validate the build; publish on manual runs (unless disabled).
+    # Push and PR runs only validate the build; publish on manual runs (unless disabled).
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
-    # GitHub-hosted runners are unavailable on this account (spending limit),
-    # so use the same self-hosted Linux runner as the other workflows.
-    runs-on: devertexwahn-ubuntu-26.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
