@@ -1,0 +1,193 @@
+#
+#   SPDX-FileCopyrightText: Copyright 2026 Julian Amann <dev@vertexwahn.de>
+#   SPDX-License-Identifier: Apache-2.0
+#
+
+# BRDF Explorer (vfx/brdf_explorer) portable Windows release
+# Builds //:brdf_windows_portable (release build) from a clean checkout, adds the
+# Visual C++ runtime, verifies the package and uploads
+# brdf-explorer-<version>-windows.zip (+ .sha256) as workflow artifacts.
+# Manual runs additionally publish the ZIP and checksum as a GitHub Release
+# (tag brdf-explorer-v<version>).
+
+name: BRDF Explorer Windows portable release
+
+on:
+  # Releases are triggered manually from the Actions tab.
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish the portable ZIP and checksum as a GitHub Release"
+        type: boolean
+        default: true
+  # Validate changes to BRDF Explorer and to the release pipeline.
+  pull_request:
+    paths:
+      - .github/workflows/brdf-explorer-windows-release.yaml
+      - vfx/brdf_explorer/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  portable:
+    name: "BRDF Explorer Windows portable release (self-hosted)"
+    runs-on: devertexwahn-windows-11
+    timeout-minutes: 240
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        working-directory: vfx/brdf_explorer
+    env:
+      # vfx/brdf_explorer is a Bazel workspace of its own and must not share
+      # C:\bazel_output_base with devertexwahn. Kept across runs (incremental builds).
+      BAZEL_OUTPUT_BASE: C:/bazel_output_base_brdf_explorer
+      BAZEL_FLAGS: --compilation_mode=opt
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v7
+
+      # The build and the Visual C++ runtime in the ZIP must come from the same Visual Studio.
+      - name: "Select Visual Studio"
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or -not $vs) {
+            throw 'No Visual Studio with the C++ tools found'
+          }
+          Write-Host "Visual Studio: $vs"
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "BAZEL_VC=$vs\VC`n")
+
+      - name: "Show Bazel version"
+        run: |
+          bazel --output_base=$env:BAZEL_OUTPUT_BASE version
+
+      # BRDF Explorer version: BRDF_VERSION of src/brdf/main.cpp and the short commit hash.
+      - name: "Determine version"
+        id: version
+        run: |
+          $match = [regex]::Match((Get-Content src/brdf/main.cpp -Raw), '#define\s+BRDF_VERSION\s+"(\d+\.\d+\.\d+)"')
+          if (-not $match.Success) {
+            throw 'Cannot determine the BRDF Explorer version from src/brdf/main.cpp'
+          }
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          $version = "$($match.Groups[1].Value)-$($sha.Substring(0, 7))"
+          Write-Host "BRDF Explorer version: $version"
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version`n")
+
+      - name: "Check clean checkout"
+        run: |
+          $status = git status --porcelain
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          if ($status) {
+            throw "Checkout is not clean:`n$($status -join "`n")"
+          }
+
+      - name: "Bazel build //:brdf_windows_portable"
+        run: |
+          $flags = $env:BAZEL_FLAGS -split ' '
+          bazel --output_base=$env:BAZEL_OUTPUT_BASE build @flags -- //:brdf_windows_portable
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: "Package and verify portable ZIP"
+        id: package
+        run: |
+          $flags = $env:BAZEL_FLAGS -split ' '
+          $bazelBin = bazel --output_base=$env:BAZEL_OUTPUT_BASE info @flags bazel-bin
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          $version = '${{ steps.version.outputs.version }}'
+          $zip = Join-Path $env:RUNNER_TEMP "brdf-explorer-release\brdf-explorer-$version-windows.zip"
+          & ./tools/package_windows_release.ps1 `
+            -BazelZip "$bazelBin/brdf_windows_portable.zip" `
+            -Output $zip
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "zip=$zip`n")
+          $size = [Math]::Round((Get-Item -LiteralPath $zip).Length / 1MB)
+          $hash = ((Get-Content -LiteralPath "$zip.sha256") -split ' ')[0]
+          [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "``$(Split-Path -Leaf $zip)`` ($size MB), SHA-256 ``$hash```n")
+
+      - name: "Upload portable ZIP and checksum"
+        uses: actions/upload-artifact@v7
+        with:
+          name: brdf-explorer-release
+          path: |
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.package.outputs.zip }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+          # The ZIP is already compressed.
+          compression-level: 0
+
+  release:
+    name: "Publish GitHub Release"
+    needs: portable
+    # PR runs only validate the build; publish on manual runs (unless disabled).
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+    # GitHub-hosted runners are unavailable on this account (spending limit),
+    # so use the same self-hosted Linux runner as the other workflows.
+    runs-on: devertexwahn-ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: "Download portable ZIP and checksum"
+        uses: actions/download-artifact@v7
+        with:
+          name: brdf-explorer-release
+          path: release-assets
+
+      - name: "Prepare release notes"
+        env:
+          VERSION: ${{ needs.portable.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ls -l release-assets
+          zip=$(ls release-assets/brdf-explorer-*-windows.zip)
+          sha=$(cut -d' ' -f1 "$zip.sha256")
+          cat > release-notes.md <<EOF
+          Portable Windows build of the Disney BRDF Explorer.
+
+          - Version: \`$VERSION\`
+          - Commit: \`$GITHUB_SHA\`
+          - Workflow run: $RUN_URL
+          - SHA-256: \`$sha\`
+
+          Extract the ZIP anywhere and start \`brdf.exe\`; no installation or
+          administrator rights are required (Windows 10/11 x64). A graphics
+          driver with OpenGL 4.1 support is needed. Analytic BRDFs to open are
+          in the \`brdfs\` folder.
+          EOF
+          {
+            echo "### BRDF Explorer $VERSION"
+            echo
+            echo "SHA-256: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Create or update GitHub Release"
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: brdf-explorer-v${{ needs.portable.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: BRDF Explorer ${{ needs.portable.outputs.version }}
+          body_path: release-notes.md
+          prerelease: true
+          files: |
+            release-assets/brdf-explorer-*-windows.zip
+            release-assets/brdf-explorer-*-windows.zip.sha256
+          fail_on_unmatched_files: true
+          overwrite_files: true
