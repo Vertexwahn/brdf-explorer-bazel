@@ -93,5 +93,6 @@ qt_cc_binary(
     # The application expects the data/, images/, probes/ and shaderTemplates/ directories
     # in BRDF_DATA_DIR; `bazel run` executes in the runfiles root, where they are located in src/.
     env = {"BRDF_DATA_DIR": "src"},
+    visibility = ["//:__pkg__"],
     deps = [":brdf_lib"],
 )

@@ -1,3 +1,5 @@
+# Disney BRDF Explorer
+
 The Disney BRDF Explorer is an application that allows the development and analysis
 of bidirectional reflectance distribution functions (BRDFs). It can load and plot 
 analytic BRDF functions (coded as snippets of OpenGL GLSL programs), measured
@@ -152,8 +154,6 @@ BUILD INSTRUCTIONs
 
 BRDF Explorer uses Qt 6, GLM and Ptex.
 
-Bazel (recommended)
-
 The Bazel build (see .bazelversion for the used Bazel version) fetches all
 dependencies automatically: Qt 6 via rules_qt (https://github.com/Vertexwahn/rules_qt6),
 GLM and Ptex from the Bazel Central Registry. A C++20 compiler is required
@@ -172,11 +172,3 @@ The application looks for the data/, images/, probes/ and shaderTemplates/ direc
 in the current directory, or in the directory given by the BRDF_DATA_DIR environment
 variable (set automatically by "bazel run").
 
-qmake
-
-To install brdf run:
-
-    make install [prefix=<some-directory>]
-
-If you do not specify "prefix=..." then brdf will be installed into the current directory.
-This requires Qt 6 (qmake), GLM and Ptex to be installed on the system.

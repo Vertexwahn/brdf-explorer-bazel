@@ -51,6 +51,7 @@ infringement.
 #include "ParameterWindow.h"
 #include "Paths.h"
 
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #ifdef WIN32
@@ -95,9 +96,13 @@ int main(int argc, char *argv[])
 //    std::cerr<<"stdout: BRDF Version "<<BRDF_VERSION<<std::endl;
 #endif
 
+    // fall back to the data files next to the executable (portable packages)
+    if( !checkTeapot() && !std::getenv( "BRDF_DATA_DIR" ) )
+        qputenv( "BRDF_DATA_DIR", QCoreApplication::applicationDirPath().toLocal8Bit() );
+
     // make sure we can open the data files
     if( !checkTeapot() ) {
-        QString errString = "Can't open data files.\n\nPlease run BRDF Explorer from the directory containing the data/, images/, probes/, and shaderTemplates/ subdirectories (probably the src/ directory).";
+        QString errString = "Can't open data files.\n\nPlease run BRDF Explorer from the directory containing the data/, images/, probes/, and shaderTemplates/ subdirectories (probably the src/ directory), put them next to the executable or set BRDF_DATA_DIR to it.";
         QMessageBox::critical( NULL, "BRDF Explorer", errString );
         return 1;
     }

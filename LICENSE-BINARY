@@ -2,11 +2,13 @@ BRDF Explorer
 Copyright Disney Enterprises, Inc. All rights reserved.
 
 See LICENSE for the specific application components license.
-Source code is available at http://disneyanimation.com/
-http://www.disneyanimation.com/technology/brdf.html
+Source code is available at https://github.com/Vertexwahn/brdf-explorer-bazel
+Original source: https://github.com/wdas/brdf
 
-Developed with Nokia Qt4.  Qt4 libraries are unmodified and
-dynamically linked LGPL versions. Binaries and source are available at
-http://qt.nokia.com/products.
+Developed with Qt 6 (LTS). The Qt libraries are unmodified and
+dynamically linked LGPLv3 versions. Binaries and source are available at
+https://www.qt.io/download-open-source.
 
-Windows binary is cross compiled using ming32.
+Windows binary is compiled using Visual Studio 2026. It includes the
+unmodified Microsoft Visual C++ runtime DLLs, redistributed under the
+Microsoft Visual Studio license terms.

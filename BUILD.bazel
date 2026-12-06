@@ -1,0 +1,98 @@
+# Portable Windows package of BRDF Explorer
+#
+# Usage:
+#   bazel build --compilation_mode=opt //:brdf_windows_portable
+#   # Output: bazel-bin/brdf_windows_portable.zip
+#
+# Package contents:
+#   (root)/
+#     ├── brdf.exe                      (application)
+#     ├── Qt6*.dll, platforms/, ...     (Qt runtime, deployed by windeployqt)
+#     ├── brdfs/                        (analytic BRDFs)
+#     ├── data/, images/, probes/, shaderTemplates/
+#     ├── LICENSE, LICENSE-BINARY
+#     └── README.md
+#
+# The Visual C++ runtime is not included; tools/package_windows_release.ps1 adds it
+# and verifies the package.
+genrule(
+    name = "brdf_windows_portable",
+    srcs = [
+        "//src/brdf:brdf",
+        "//src:data",
+        "LICENSE",
+        "LICENSE-BINARY",
+        "README.md",
+    ],
+    outs = ["brdf_windows_portable.zip"],
+    cmd = select({
+        "@platforms//os:windows": """
+            set -e
+            PACKAGE_DIR=$$(mktemp -d)
+            trap 'rm -rf "$$PACKAGE_DIR"' EXIT
+
+            # cc_binary may have further outputs (e.g. .pdb); only the executable is packaged
+            EXE_NAME=""
+            for f in $(execpaths //src/brdf:brdf); do
+                case "$$f" in
+                    *.exe)
+                        EXE_NAME="$$(basename "$$f")"
+                        cp "$$(realpath "$$f")" "$$PACKAGE_DIR/$$EXE_NAME"
+                        ;;
+                esac
+            done
+            if [ -z "$$EXE_NAME" ]; then
+                echo "ERROR: //src/brdf:brdf has no .exe output"
+                exit 1
+            fi
+
+            # brdf.exe expects brdfs/, data/, images/, probes/ and shaderTemplates/ next to it
+            for f in $(execpaths //src:data); do
+                REL_PATH="$${f#src/}"
+                mkdir -p "$$PACKAGE_DIR/$$(dirname "$$REL_PATH")"
+                cp "$$f" "$$PACKAGE_DIR/$$REL_PATH"
+            done
+
+            cp "$(execpath LICENSE)" "$(execpath LICENSE-BINARY)" "$(execpath README.md)" "$$PACKAGE_DIR/"
+
+            # rules_qt does not export windeployqt.exe; take it from the Qt repository
+            WINDEPLOYQT=""
+            for base_dir in "external" ".."; do
+                for repo_name in "rules_qt++fetch+qt_windows_x86_64" "qt_windows_x86_64"; do
+                    windeployqt_path="$$base_dir/$$repo_name/bin/windeployqt.exe"
+                    if [ -f "$$windeployqt_path" ]; then
+                        WINDEPLOYQT="$$(realpath -m "$$windeployqt_path" 2>/dev/null || echo "$$windeployqt_path")"
+                        echo "Found windeployqt at: $$WINDEPLOYQT"
+                        break 2
+                    fi
+                done
+            done
+            if [ -z "$$WINDEPLOYQT" ]; then
+                echo "ERROR: windeployqt.exe not found in Qt external repository"
+                exit 1
+            fi
+
+            cd "$$PACKAGE_DIR"
+            # windeployqt may report problems with non-Qt dependencies and still deploy Qt
+            # completely; tools/package_windows_release.ps1 verifies the result.
+            "$$WINDEPLOYQT" --release --no-translations --no-system-d3d-compiler \
+                --no-compiler-runtime --no-opengl-sw "$$EXE_NAME" || {
+                echo "WARNING: windeployqt failed with exit code $$?"
+            }
+            cd - > /dev/null
+
+            # Create the ZIP archive (zip of MSYS2 if installed, else tar.exe of Windows)
+            OUTPUT_FILE="$$(realpath -m "$@" 2>/dev/null || echo "$@")"
+            cd "$$PACKAGE_DIR"
+            if command -v zip > /dev/null 2>&1; then
+                zip -q -r "$$OUTPUT_FILE" .
+            else
+                "$$(cygpath -u "$${SYSTEMROOT:-C:/Windows}")/System32/tar.exe" -a -c -f "$$(cygpath -w "$$OUTPUT_FILE")" *
+            fi
+            cd - > /dev/null
+        """,
+        "//conditions:default": "echo 'Windows only' > $@",
+    }),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:windows"],
+)
